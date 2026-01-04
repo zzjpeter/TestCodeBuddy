@@ -1,0 +1,186 @@
+# TestCodeBuddy 搜索功能
+
+## 项目说明
+
+这是一个为TestCodeBuddy应用添加搜索功能的项目，包含前端UI和后端API。
+
+## 功能特性
+
+### 前端功能
+- ✅ 搜索框UI组件
+- ✅ 实时搜索（带防抖）
+- ✅ 搜索结果展示（TableView）
+- ✅ 关键字高亮显示
+- ✅ 分页和滚动加载
+- ✅ 空结果提示
+- ✅ 加载指示器
+- ✅ 可访问性支持
+
+### 后端功能
+- ✅ RESTful搜索API
+- ✅ 关键字模糊搜索
+- ✅ 分页支持
+- ✅ 参数验证
+- ✅ 错误处理
+- ✅ CORS支持
+
+## 技术栈
+
+### 前端
+- **语言**: Objective-C
+- **框架**: Cocoa (macOS)
+- **UI组件**: NSSearchField, NSTableView, NSScrollView
+
+### 后端
+- **语言**: JavaScript (Node.js)
+- **框架**: Express.js
+- **数据**: 内存模拟数据（可替换为真实数据库）
+
+## 安装和运行
+
+### 后端API服务器
+
+1. 安装Node.js依赖：
+```bash
+cd /Users/zhuzhijia/Desktop/Test2025/TestCodeBuddy
+npm install
+```
+
+2. 启动服务器：
+```bash
+npm start
+```
+
+或使用开发模式（自动重启）：
+```bash
+npm run dev
+```
+
+服务器将运行在 `http://localhost:3000`
+
+### 前端应用
+
+1. 使用Xcode打开项目：
+```bash
+open TestCodeBuddy.xcodeproj
+```
+
+2. 在Xcode中构建并运行应用（⌘R）
+
+## API文档
+
+### 搜索接口
+
+**端点**: `GET /api/search`
+
+**查询参数**:
+- `keyword` (必填): 搜索关键字
+- `page` (可选): 页码，默认为1
+- `pageSize` (可选): 每页数量，默认为20，最大100
+
+**示例请求**:
+```
+GET http://localhost:3000/api/search?keyword=Swift&page=1&pageSize=20
+```
+
+**成功响应** (200):
+```json
+{
+  "success": true,
+  "data": {
+    "results": [
+      {
+        "id": "1",
+        "title": "Swift编程指南",
+        "description": "学习Swift语言的基础知识和高级特性",
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "updatedAt": "2024-01-01T00:00:00.000Z"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  },
+  "timestamp": "2026-01-04T03:40:00.000Z"
+}
+```
+
+**错误响应** (400):
+```json
+{
+  "error": "Bad Request",
+  "message": "搜索关键字不能为空"
+}
+```
+
+**错误响应** (500):
+```json
+{
+  "error": "Internal Server Error",
+  "message": "服务器内部错误"
+}
+```
+
+### 健康检查
+
+**端点**: `GET /api/health`
+
+**响应**:
+```json
+{
+  "status": "ok",
+  "message": "服务运行正常"
+}
+```
+
+## 项目结构
+
+```
+TestCodeBuddy/
+├── TestCodeBuddy/              # macOS应用源代码
+│   ├── ContentItem.h/m         # 数据模型
+│   ├── SearchService.h/m       # 搜索服务
+│   ├── ViewController.h/m      # 主视图控制器
+│   └── ...
+├── server.js                   # 后端API服务器
+├── package.json                # Node.js依赖配置
+└── README.md                   # 项目说明文档
+```
+
+## 使用说明
+
+1. **启动后端服务器**：在终端运行 `npm start`
+2. **运行macOS应用**：在Xcode中运行应用
+3. **搜索内容**：
+   - 在搜索框中输入关键字
+   - 按回车键或点击"搜索"按钮
+   - 查看搜索结果列表
+   - 滚动到底部自动加载更多结果
+
+## 开发说明
+
+### 添加更多测试数据
+
+编辑 `server.js` 文件中的 `mockData` 数组，添加更多内容项。
+
+### 连接真实数据库
+
+替换 `server.js` 中的 `searchItems` 函数，使用真实的数据库查询（如SQLite、MySQL、MongoDB等）。
+
+### 自定义搜索逻辑
+
+修改 `SearchService.m` 中的搜索方法，实现更复杂的搜索逻辑（如全文搜索、权重排序等）。
+
+## 待办事项
+
+- [ ] 添加搜索历史记录功能
+- [ ] 实现数据库持久化
+- [ ] 添加搜索结果排序选项
+- [ ] 实现高级搜索过滤器
+- [ ] 添加单元测试
+- [ ] 性能优化和缓存策略
+
+## 许可证
+
+MIT
