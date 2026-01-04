@@ -57,6 +57,21 @@ typedef void(^SearchCompletionBlock)(NSArray<ContentItem *> * _Nullable results,
             completion:(SearchCompletionBlock)completion;
 
 /**
+ * 获取所有内容（通过API）
+ * @param page 页码（从1开始）
+ * @param pageSize 每页数量
+ * @param completion 完成回调
+ */
+- (void)fetchAllItemsWithPage:(NSInteger)page
+                     pageSize:(NSInteger)pageSize
+                   completion:(SearchCompletionBlock)completion;
+
+/**
+ * 取消所有正在进行的请求
+ */
+- (void)cancelAllRequests;
+
+/**
  * 转义特殊字符
  * @param keyword 原始关键字
  * @return 转义后的关键字

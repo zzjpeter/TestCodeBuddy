@@ -32,12 +32,18 @@
 @property (nonatomic, assign) NSInteger pageSize;
 @property (nonatomic, assign) BOOL isLoadingMore;
 @property (nonatomic, assign) BOOL hasMoreData;
+@property (nonatomic, assign) NSInteger totalItems; // 总数据量
+@property (nonatomic, assign) NSInteger totalPages; // 总页数
 
 // 错误处理
 @property (nonatomic, strong) NSError *lastError;
 
 // 搜索历史
 @property (nonatomic, strong) SearchHistory *searchHistory;
+
+// 底部加载指示器
+@property (nonatomic, strong) NSProgressIndicator *bottomLoadingIndicator;
+@property (nonatomic, strong) NSTextField *loadingMoreLabel;
 
 @end
 
@@ -65,7 +71,7 @@
 #pragma mark - 初始化数据
 
 - (void)setupData {
-    // 创建一些测试数据
+    // 初始化数据数组
     self.allItems = [NSMutableArray array];
     self.searchResults = [NSMutableArray array];
     
@@ -74,32 +80,8 @@
     self.pageSize = 20; // 每页显示20条
     self.isLoadingMore = NO;
     self.hasMoreData = YES;
-    
-    // 添加示例数据
-    ContentItem *item1 = [[ContentItem alloc] initWithId:@"1"
-                                                    title:@"Swift编程指南"
-                                              description:@"学习Swift语言的基础知识和高级特性"];
-    [self.allItems addObject:item1];
-    
-    ContentItem *item2 = [[ContentItem alloc] initWithId:@"2"
-                                                    title:@"Objective-C开发教程"
-                                              description:@"深入理解Objective-C的运行时机制"];
-    [self.allItems addObject:item2];
-    
-    ContentItem *item3 = [[ContentItem alloc] initWithId:@"3"
-                                                    title:@"macOS应用开发"
-                                              description:@"使用Cocoa框架构建原生macOS应用"];
-    [self.allItems addObject:item3];
-    
-    ContentItem *item4 = [[ContentItem alloc] initWithId:@"4"
-                                                    title:@"iOS界面设计"
-                                              description:@"创建美观且易用的iOS用户界面"];
-    [self.allItems addObject:item4];
-    
-    ContentItem *item5 = [[ContentItem alloc] initWithId:@"5"
-                                                    title:@"数据库优化技巧"
-                                              description:@"提升数据库查询性能的最佳实践"];
-    [self.allItems addObject:item5];
+    self.totalItems = 0;
+    self.totalPages = 0;
 }
 
 #pragma mark - 设置搜索框UI
@@ -218,11 +200,31 @@
     [self.view addSubview:self.errorLabel];
     [self.view addSubview:self.retryButton];
     
+    // 创建底部加载指示器
+    self.bottomLoadingIndicator = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 20, 20)];
+    self.bottomLoadingIndicator.style = NSProgressIndicatorStyleSpinning;
+    self.bottomLoadingIndicator.hidden = YES;
+    [self.view addSubview:self.bottomLoadingIndicator];
+    
+    // 创建加载更多标签
+    self.loadingMoreLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 200, 20)];
+    self.loadingMoreLabel.stringValue = @"正在加载更多...";
+    self.loadingMoreLabel.alignment = NSTextAlignmentCenter;
+    self.loadingMoreLabel.textColor = [NSColor secondaryLabelColor];
+    self.loadingMoreLabel.font = [NSFont systemFontOfSize:12];
+    self.loadingMoreLabel.bordered = NO;
+    self.loadingMoreLabel.editable = NO;
+    self.loadingMoreLabel.backgroundColor = [NSColor clearColor];
+    self.loadingMoreLabel.hidden = YES;
+    [self.view addSubview:self.loadingMoreLabel];
+    
     // 使用Auto Layout
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.emptyResultsLabel.translatesAutoresizingMaskIntoConstraints = NO;
     self.errorLabel.translatesAutoresizingMaskIntoConstraints = NO;
     self.retryButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.bottomLoadingIndicator.translatesAutoresizingMaskIntoConstraints = NO;
+    self.loadingMoreLabel.translatesAutoresizingMaskIntoConstraints = NO;
     
     // 添加约束
     [NSLayoutConstraint activateConstraints:@[
@@ -248,7 +250,19 @@
         [self.retryButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [self.retryButton.topAnchor constraintEqualToAnchor:self.errorLabel.bottomAnchor constant:10],
         [self.retryButton.widthAnchor constraintEqualToConstant:100],
-        [self.retryButton.heightAnchor constraintEqualToConstant:30]
+        [self.retryButton.heightAnchor constraintEqualToConstant:30],
+        
+        // 底部加载指示器约束
+        [self.bottomLoadingIndicator.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor constant:-60],
+        [self.bottomLoadingIndicator.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-30],
+        [self.bottomLoadingIndicator.widthAnchor constraintEqualToConstant:20],
+        [self.bottomLoadingIndicator.heightAnchor constraintEqualToConstant:20],
+        
+        // 加载更多标签约束
+        [self.loadingMoreLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor constant:40],
+        [self.loadingMoreLabel.centerYAnchor constraintEqualToAnchor:self.bottomLoadingIndicator.centerYAnchor],
+        [self.loadingMoreLabel.widthAnchor constraintEqualToConstant:200],
+        [self.loadingMoreLabel.heightAnchor constraintEqualToConstant:20]
     ]];
 }
 
@@ -450,63 +464,93 @@
     // 隐藏之前的错误
     [self hideError];
     
-    // 验证输入
-    NSError *validationError = nil;
-    if (![self.searchService validateKeyword:keyword error:&validationError]) {
-        [self showError:validationError];
-        return;
-    }
+    // 取消之前的请求
+    [self.searchService cancelAllRequests];
     
     // 显示加载指示器
     [self showLoadingIndicator:YES];
-    
-    // 模拟搜索延迟
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self searchWithKeyword:keyword];
-        [self showLoadingIndicator:NO];
-    });
-}
-
-- (void)searchWithKeyword:(NSString *)keyword {
-    [self.searchResults removeAllObjects];
     
     // 重置分页状态
     self.currentPage = 1;
     self.hasMoreData = YES;
     self.isLoadingMore = NO;
+    self.totalItems = 0;
+    self.totalPages = 0;
+    
+    // 清空当前结果
+    [self.searchResults removeAllObjects];
+    [self.resultsTableView reloadData];
+    
+    // 保存当前关键字
+    self.currentKeyword = keyword;
     
     // 添加到搜索历史（非空关键字）
     if (keyword && [keyword length] > 0) {
         [self.searchHistory addSearchKeyword:keyword];
     }
     
+    // 调用API搜索
     if (!keyword || [keyword length] == 0) {
-        // 空关键字，显示所有内容（分页）
-        NSInteger endIndex = MIN(self.pageSize, [self.allItems count]);
-        for (NSInteger i = 0; i < endIndex; i++) {
-            [self.searchResults addObject:self.allItems[i]];
-        }
+        // 空关键字，获取所有内容
+        [self fetchAllItemsFromAPI];
     } else {
-        // 执行搜索（分页）
-        NSInteger count = 0;
-        for (ContentItem *item in self.allItems) {
-            if ([item matchesKeyword:keyword]) {
-                [self.searchResults addObject:item];
-                count++;
-                if (count >= self.pageSize) {
-                    break; // 只加载第一页
-                }
-            }
-        }
+        // 执行搜索
+        [self searchFromAPI:keyword];
     }
-    
-    NSLog(@"搜索完成，找到 %lu 个结果", (unsigned long)self.searchResults.count);
-    
-    // 保存当前关键字
-    self.currentKeyword = keyword;
-    
-    // 更新UI显示搜索结果
-    [self updateResultsUI];
+}
+
+- (void)searchFromAPI:(NSString *)keyword {
+    [self.searchService searchRemotely:keyword
+                                  page:self.currentPage
+                              pageSize:self.pageSize
+                            completion:^(NSArray<ContentItem *> * _Nullable results, NSError * _Nullable error) {
+        [self showLoadingIndicator:NO];
+        
+        if (error) {
+            NSLog(@"搜索失败: %@", error.localizedDescription);
+            [self showError:error];
+            return;
+        }
+        
+        NSLog(@"搜索成功，找到 %lu 个结果", (unsigned long)[results count]);
+        
+        // 更新结果
+        [self.searchResults removeAllObjects];
+        [self.searchResults addObjectsFromArray:results];
+        
+        // 更新分页状态
+        // 注意：这里假设API返回的结果数量小于pageSize时表示没有更多数据
+        self.hasMoreData = [results count] >= self.pageSize;
+        
+        // 更新UI
+        [self updateResultsUI];
+    }];
+}
+
+- (void)fetchAllItemsFromAPI {
+    [self.searchService fetchAllItemsWithPage:self.currentPage
+                                     pageSize:self.pageSize
+                                   completion:^(NSArray<ContentItem *> * _Nullable results, NSError * _Nullable error) {
+        [self showLoadingIndicator:NO];
+        
+        if (error) {
+            NSLog(@"获取内容失败: %@", error.localizedDescription);
+            [self showError:error];
+            return;
+        }
+        
+        NSLog(@"获取内容成功，找到 %lu 个结果", (unsigned long)[results count]);
+        
+        // 更新结果
+        [self.searchResults removeAllObjects];
+        [self.searchResults addObjectsFromArray:results];
+        
+        // 更新分页状态
+        self.hasMoreData = [results count] >= self.pageSize;
+        
+        // 更新UI
+        [self updateResultsUI];
+    }];
 }
 
 - (void)updateResultsUI {
@@ -560,51 +604,94 @@
     // 标记正在加载
     self.isLoadingMore = YES;
     
+    // 显示底部加载指示器
+    [self showBottomLoadingIndicator:YES];
+    
     // 增加页码
     self.currentPage++;
     
-    // 模拟加载延迟
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self loadMoreResults];
-    });
+    // 调用API加载更多
+    if (!self.currentKeyword || [self.currentKeyword length] == 0) {
+        // 获取所有内容的下一页
+        [self loadMoreAllItemsFromAPI];
+    } else {
+        // 搜索结果的下一页
+        [self loadMoreSearchResultsFromAPI];
+    }
 }
 
-- (void)loadMoreResults {
-    // 这里应该调用API加载更多数据
-    // 目前使用本地数据模拟
-    
-    NSInteger startIndex = (self.currentPage - 1) * self.pageSize;
-    NSInteger endIndex = MIN(startIndex + self.pageSize, [self.allItems count]);
-    
-    if (startIndex >= [self.allItems count]) {
-        // 没有更多数据
-        self.hasMoreData = NO;
+- (void)loadMoreSearchResultsFromAPI {
+    [self.searchService searchRemotely:self.currentKeyword
+                                  page:self.currentPage
+                              pageSize:self.pageSize
+                            completion:^(NSArray<ContentItem *> * _Nullable results, NSError * _Nullable error) {
         self.isLoadingMore = NO;
-        NSLog(@"没有更多数据了");
-        return;
-    }
-    
-    // 添加新数据
-    NSMutableArray *newItems = [NSMutableArray array];
-    for (NSInteger i = startIndex; i < endIndex; i++) {
-        ContentItem *item = self.allItems[i];
-        if (!self.currentKeyword || [self.currentKeyword length] == 0 || [item matchesKeyword:self.currentKeyword]) {
-            [newItems addObject:item];
+        [self showBottomLoadingIndicator:NO];
+        
+        if (error) {
+            NSLog(@"加载更多搜索结果失败: %@", error.localizedDescription);
+            // 恢复页码
+            self.currentPage--;
+            // 不显示错误提示，避免打断用户体验
+            return;
         }
-    }
-    
-    if ([newItems count] > 0) {
-        [self.searchResults addObjectsFromArray:newItems];
-        [self.resultsTableView reloadData];
-        NSLog(@"加载了 %lu 条新数据", (unsigned long)[newItems count]);
-    }
-    
-    // 标记加载完成
-    self.isLoadingMore = NO;
-    
-    // 检查是否还有更多数据
-    if (endIndex >= [self.allItems count]) {
-        self.hasMoreData = NO;
+        
+        NSLog(@"加载了 %lu 条新搜索结果", (unsigned long)[results count]);
+        
+        if ([results count] > 0) {
+            // 追加新数据
+            [self.searchResults addObjectsFromArray:results];
+            [self.resultsTableView reloadData];
+        }
+        
+        // 更新分页状态
+        if ([results count] < self.pageSize) {
+            self.hasMoreData = NO;
+            NSLog(@"没有更多搜索结果了");
+        }
+    }];
+}
+
+- (void)loadMoreAllItemsFromAPI {
+    [self.searchService fetchAllItemsWithPage:self.currentPage
+                                     pageSize:self.pageSize
+                                   completion:^(NSArray<ContentItem *> * _Nullable results, NSError * _Nullable error) {
+        self.isLoadingMore = NO;
+        [self showBottomLoadingIndicator:NO];
+        
+        if (error) {
+            NSLog(@"加载更多内容失败: %@", error.localizedDescription);
+            // 恢复页码
+            self.currentPage--;
+            // 不显示错误提示，避免打断用户体验
+            return;
+        }
+        
+        NSLog(@"加载了 %lu 条新内容", (unsigned long)[results count]);
+        
+        if ([results count] > 0) {
+            // 追加新数据
+            [self.searchResults addObjectsFromArray:results];
+            [self.resultsTableView reloadData];
+        }
+        
+        // 更新分页状态
+        if ([results count] < self.pageSize) {
+            self.hasMoreData = NO;
+            NSLog(@"没有更多内容了");
+        }
+    }];
+}
+
+- (void)showBottomLoadingIndicator:(BOOL)show {
+    if (show) {
+        self.bottomLoadingIndicator.hidden = NO;
+        self.loadingMoreLabel.hidden = NO;
+        [self.bottomLoadingIndicator startAnimation:nil];
+    } else {
+        [self.bottomLoadingIndicator stopAnimation:nil];
+        self.bottomLoadingIndicator.hidden = YES;
+        self.loadingMoreLabel.hidden = YES;
     }
 }
 
@@ -649,14 +736,32 @@
     NSString *keyword = timer.userInfo;
     NSLog(@"防抖搜索触发，关键字: %@", keyword);
     
+    // 取消之前的请求
+    [self.searchService cancelAllRequests];
+    
     // 显示加载指示器
     [self showLoadingIndicator:YES];
     
-    // 模拟搜索延迟
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self searchWithKeyword:keyword];
-        [self showLoadingIndicator:NO];
-    });
+    // 重置分页状态
+    self.currentPage = 1;
+    self.hasMoreData = YES;
+    self.isLoadingMore = NO;
+    
+    // 清空当前结果
+    [self.searchResults removeAllObjects];
+    [self.resultsTableView reloadData];
+    
+    // 保存当前关键字
+    self.currentKeyword = keyword;
+    
+    // 调用API搜索
+    if (!keyword || [keyword length] == 0) {
+        // 空关键字，获取所有内容
+        [self fetchAllItemsFromAPI];
+    } else {
+        // 执行搜索
+        [self searchFromAPI:keyword];
+    }
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {

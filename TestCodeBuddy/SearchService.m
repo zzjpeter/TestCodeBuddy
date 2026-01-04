@@ -20,6 +20,9 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
 // 搜索缓存
 @property (nonatomic, strong) NSCache *searchCache;
 
+// 当前正在进行的任务
+@property (nonatomic, strong) NSMutableSet<NSURLSessionDataTask *> *activeTasks;
+
 @end
 
 @implementation SearchService
@@ -47,6 +50,9 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
         // 初始化缓存
         _searchCache = [[NSCache alloc] init];
         _searchCache.countLimit = 50; // 最多缓存50个搜索结果
+        
+        // 初始化活动任务集合
+        _activeTasks = [NSMutableSet set];
     }
     return self;
 }
@@ -158,7 +164,18 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
     // 发送请求
     NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request
                                                      completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        // 从活动任务集合中移除
+        @synchronized(self.activeTasks) {
+            [self.activeTasks removeObject:task];
+        }
+        
         if (error) {
+            // 检查是否是取消错误
+            if (error.code == NSURLErrorCancelled) {
+                NSLog(@"搜索请求已取消");
+                return;
+            }
+            
             NSLog(@"搜索请求失败: %@", error.localizedDescription);
             if (completion) {
                 dispatch_async(dispatch_get_main_queue(), ^{
@@ -194,8 +211,23 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
             return;
         }
         
+        // 检查API响应格式
+        NSDictionary *dataDict = json[@"data"];
+        NSArray *resultsArray = dataDict ? dataDict[@"results"] : json[@"results"];
+        
+        if (!resultsArray) {
+            NSError *formatError = [NSError errorWithDomain:kSearchServiceErrorDomain
+                                                       code:1002
+                                                   userInfo:@{NSLocalizedDescriptionKey: @"API响应格式错误"}];
+            if (completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, formatError);
+                });
+            }
+            return;
+        }
+        
         // 转换为ContentItem数组
-        NSArray *resultsArray = json[@"results"];
         NSMutableArray<ContentItem *> *items = [NSMutableArray array];
         for (NSDictionary *itemDict in resultsArray) {
             ContentItem *item = [ContentItem itemFromDictionary:itemDict];
@@ -215,7 +247,153 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
         }
     }];
     
+    // 添加到活动任务集合
+    @synchronized(self.activeTasks) {
+        [self.activeTasks addObject:task];
+    }
+    
     [task resume];
+}
+
+- (void)fetchAllItemsWithPage:(NSInteger)page
+                     pageSize:(NSInteger)pageSize
+                   completion:(SearchCompletionBlock)completion {
+    
+    // 检查缓存
+    NSString *cacheKey = [NSString stringWithFormat:@"all_%ld_%ld", (long)page, (long)pageSize];
+    NSArray *cachedResults = [self.searchCache objectForKey:cacheKey];
+    if (cachedResults) {
+        NSLog(@"使用缓存的所有内容: %@", cacheKey);
+        if (completion) {
+            completion(cachedResults, nil);
+        }
+        return;
+    }
+    
+    // 构建URL
+    NSString *urlString = [NSString stringWithFormat:@"%@/items?page=%ld&pageSize=%ld",
+                          kAPIBaseURL,
+                          (long)page,
+                          (long)pageSize];
+    
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        NSError *error = [NSError errorWithDomain:kSearchServiceErrorDomain
+                                             code:1001
+                                         userInfo:@{NSLocalizedDescriptionKey: @"无效的URL"}];
+        if (completion) {
+            completion(nil, error);
+        }
+        return;
+    }
+    
+    // 创建请求
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"GET";
+    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    
+    // 发送请求
+    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request
+                                                     completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        // 从活动任务集合中移除
+        @synchronized(self.activeTasks) {
+            [self.activeTasks removeObject:task];
+        }
+        
+        if (error) {
+            // 检查是否是取消错误
+            if (error.code == NSURLErrorCancelled) {
+                NSLog(@"获取内容请求已取消");
+                return;
+            }
+            
+            NSLog(@"获取内容请求失败: %@", error.localizedDescription);
+            if (completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, error);
+                });
+            }
+            return;
+        }
+        
+        NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
+        if (httpResponse.statusCode != 200) {
+            NSError *httpError = [NSError errorWithDomain:kSearchServiceErrorDomain
+                                                     code:httpResponse.statusCode
+                                                 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"服务器返回错误: %ld", (long)httpResponse.statusCode]}];
+            if (completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, httpError);
+                });
+            }
+            return;
+        }
+        
+        // 解析JSON
+        NSError *jsonError = nil;
+        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+        if (jsonError) {
+            NSLog(@"JSON解析失败: %@", jsonError.localizedDescription);
+            if (completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, jsonError);
+                });
+            }
+            return;
+        }
+        
+        // 检查API响应格式
+        NSDictionary *dataDict = json[@"data"];
+        NSArray *resultsArray = dataDict ? dataDict[@"results"] : json[@"results"];
+        
+        if (!resultsArray) {
+            NSError *formatError = [NSError errorWithDomain:kSearchServiceErrorDomain
+                                                       code:1002
+                                                   userInfo:@{NSLocalizedDescriptionKey: @"API响应格式错误"}];
+            if (completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, formatError);
+                });
+            }
+            return;
+        }
+        
+        // 转换为ContentItem数组
+        NSMutableArray<ContentItem *> *items = [NSMutableArray array];
+        for (NSDictionary *itemDict in resultsArray) {
+            ContentItem *item = [ContentItem itemFromDictionary:itemDict];
+            if (item) {
+                [items addObject:item];
+            }
+        }
+        
+        // 缓存结果
+        [self.searchCache setObject:[items copy] forKey:cacheKey];
+        
+        // 回调
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion([items copy], nil);
+            });
+        }
+    }];
+    
+    // 添加到活动任务集合
+    @synchronized(self.activeTasks) {
+        [self.activeTasks addObject:task];
+    }
+    
+    [task resume];
+}
+
+- (void)cancelAllRequests {
+    @synchronized(self.activeTasks) {
+        NSLog(@"取消 %lu 个正在进行的请求", (unsigned long)[self.activeTasks count]);
+        for (NSURLSessionDataTask *task in self.activeTasks) {
+            [task cancel];
+        }
+        [self.activeTasks removeAllObjects];
+    }
 }
 
 #pragma mark - 辅助方法
