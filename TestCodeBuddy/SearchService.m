@@ -162,7 +162,8 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     
     // 发送请求
-    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request
+    __block NSURLSessionDataTask *task = nil;
+    task = [self.urlSession dataTaskWithRequest:request
                                                      completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         // 从活动任务集合中移除
         @synchronized(self.activeTasks) {
@@ -293,7 +294,8 @@ static NSString * const kAPIBaseURL = @"http://localhost:3000/api";
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     
     // 发送请求
-    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request
+    __block NSURLSessionDataTask *task = nil;
+    task = [self.urlSession dataTaskWithRequest:request
                                                      completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         // 从活动任务集合中移除
         @synchronized(self.activeTasks) {
